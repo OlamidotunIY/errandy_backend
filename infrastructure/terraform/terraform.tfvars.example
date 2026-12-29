@@ -1,0 +1,8 @@
+# AWS deployment configuration
+aws_region            = "eu-north-1"
+instance_type         = "t4g.medium"
+ami_arch              = "arm64"
+use_spot              = false
+root_volume_size      = 30
+auto_shutdown_minutes = 360
+ssh_public_key        = "ssh-ed25519 REPLACE_WITH_YOUR_PUBLIC_KEY"
