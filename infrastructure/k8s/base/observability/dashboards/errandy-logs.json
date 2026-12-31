@@ -1,0 +1,116 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Back to Overview & SRE",
+      "type": "link",
+      "url": "/d/errandy-overview/errandy-backend-overview-and-sre"
+    }
+  ],
+  "panels": [
+    {
+      "datasource": { "type": "loki", "uid": "loki" },
+      "description": "Log throughput per pod — spikes show noisy or crashing replicas immediately.",
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "drawStyle": "bars", "fillOpacity": 70, "stacking": { "mode": "normal" } } } },
+      "gridPos": { "h": 7, "w": 14, "x": 0, "y": 0 },
+      "id": 1,
+      "targets": [
+        { "expr": "sum by (pod) (count_over_time({app=~\"$app\", pod=~\"$pod\"} |~ \"(?i)$search\" [1m]))", "legendFormat": "{{pod}}", "refId": "A" }
+      ],
+      "title": "Log Volume by Pod (lines/min)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "loki", "uid": "loki" },
+      "description": "Breakdown of errors, warnings, and info logs matching the selected filters.",
+      "fieldConfig": {
+        "defaults": { "unit": "short", "custom": { "drawStyle": "bars", "fillOpacity": 70, "stacking": { "mode": "normal" } } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "Errors" }, "properties": [{ "id": "color", "value": { "fixedColor": "red", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "Warnings" }, "properties": [{ "id": "color", "value": { "fixedColor": "orange", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "Other" }, "properties": [{ "id": "color", "value": { "fixedColor": "blue", "mode": "fixed" } }] }
+        ]
+      },
+      "gridPos": { "h": 7, "w": 10, "x": 14, "y": 0 },
+      "id": 2,
+      "targets": [
+        { "expr": "sum(count_over_time({app=~\"$app\", pod=~\"$pod\"} |~ \"(?i)(error|exception|fatal|unhandled)\" [1m]))", "legendFormat": "Errors", "refId": "A" },
+        { "expr": "sum(count_over_time({app=~\"$app\", pod=~\"$pod\"} |~ \"(?i)(warn)\" [1m]))", "legendFormat": "Warnings", "refId": "B" },
+        { "expr": "sum(count_over_time({app=~\"$app\", pod=~\"$pod\"} !~ \"(?i)(error|exception|fatal|unhandled|warn)\" [1m]))", "legendFormat": "Other", "refId": "C" }
+      ],
+      "title": "Errors vs Warnings vs Info",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "loki", "uid": "loki" },
+      "description": "Combined searchable log stream across every matching pod replica.",
+      "gridPos": { "h": 20, "w": 24, "x": 0, "y": 7 },
+      "id": 3,
+      "options": {
+        "dedupStrategy": "none",
+        "enableLogDetails": true,
+        "prettifyLogMessage": false,
+        "showCommonLabels": false,
+        "showLabels": true,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true
+      },
+      "targets": [
+        { "expr": "{app=~\"$app\", pod=~\"$pod\"} |~ \"(?i)$search\"", "refId": "A" }
+      ],
+      "title": "Live Multi-Pod Log Stream (Filtered)",
+      "type": "logs"
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "tags": ["errandy", "logs", "loki"],
+  "templating": {
+    "list": [
+      {
+        "current": { "selected": true, "text": ["errandy-api", "errandy-worker"], "value": ["errandy-api", "errandy-worker"] },
+        "datasource": { "type": "loki", "uid": "loki" },
+        "includeAll": true,
+        "allValue": ".+",
+        "multi": true,
+        "name": "app",
+        "label": "App",
+        "query": { "label": "app", "refId": "LokiVariableQueryEditor-VariableQuery", "stream": "", "type": 1 },
+        "refresh": 2,
+        "type": "query"
+      },
+      {
+        "current": { "selected": true, "text": ["All"], "value": ["$__all"] },
+        "datasource": { "type": "loki", "uid": "loki" },
+        "includeAll": true,
+        "allValue": ".+",
+        "multi": true,
+        "name": "pod",
+        "label": "Pod",
+        "query": { "label": "pod", "refId": "LokiVariableQueryEditor-VariableQuery", "stream": "{app=~\"$app\"}", "type": 1 },
+        "refresh": 2,
+        "type": "query"
+      },
+      {
+        "current": { "selected": false, "text": "", "value": "" },
+        "name": "search",
+        "label": "Search (regex, case-insensitive)",
+        "query": "",
+        "type": "textbox"
+      }
+    ]
+  },
+  "time": { "from": "now-1h", "to": "now" },
+  "title": "Errandy — Multi-Pod Logs",
+  "uid": "errandy-logs"
+}

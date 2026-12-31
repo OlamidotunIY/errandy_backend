@@ -4,4 +4,11 @@ resources:
   - errandy-deployment.yaml
   - redis-deployment.yaml
   - observability-deployment.yaml
+  - loki-deployment.yaml
   - ingress.yaml
+
+configMapGenerator:
+  - name: grafana-dashboards
+    files:
+      - observability/dashboards/errandy-overview.json
+      - observability/dashboards/errandy-logs.json

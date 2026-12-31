@@ -1,51 +1,56 @@
 # Infrastructure & Deployment Guide
 
-This guide contains all the essential commands to manage your standalone Azure (`Standard_D2ads_v7`) + Kubernetes (K3s) infrastructure for **Errandy Backend**.
-
-## 🏗️ 1. Makefile Automation (Run on Windows)
-These commands are run locally on your Windows machine from the root `errandy_backend` folder.
-
-| Command | Description |
-| :--- | :--- |
-| `make start` | **From Scratch:** Provisions the dedicated Azure VM (`errandy-k3s-node` in `errandy-k3s-rg`), waits for boot, installs Docker/K3s, copies secrets, builds the image, and deploys all Kubernetes pods. |
-| `make deploy-stack` | **Fast Update:** Use this if the VM is already running. Syncs secrets, builds the image (if missing), and applies updated Kubernetes YAML files. |
-| `make build-image` | **Force Rebuild:** Syncs your latest code to the remote VM, rebuilds the Docker image (`errandy/app:latest`), and loads it into K3s. |
-| `make seed-db` | **Database Seed:** Runs `npx prisma db seed` inside the running `errandy-api` pod against your MongoDB database. |
-| `make update-dns` | **Cloudflare DNS:** Updates the `A` record for `api.errandy.com.ng` to the Azure VM's public IP. |
-| `make stop` | **Destroy Everything:** Destroys the Azure VM, VNet, IP, and all disks (`errandy-k3s-rg`) so billing = $0. |
-| `make ssh` | Instantly logs you into the Azure VM so you can run Kubernetes commands. |
-| `make logs-api` | Streams live logs for the `errandy-api` deployment. |
-| `make logs-worker` | Streams live logs for the `errandy-worker` BullMQ background deployment. |
+This guide covers deploying **Errandy Backend** onto a single **AWS EC2 (`eu-north-1`, `t4g.medium`, ARM64)** node running **K3s**, with external **MongoDB Atlas** (`DATABASE_URL`), **Cloudflare Tunnel (`cloudflared`)** for `api.errandy.name.ng`, and **`cloud-wake-plane`** managing 30-minute idle shutdown and wake-on-demand.
 
 ---
 
-## ☸️ 2. Kubernetes Commands (Run inside the VM)
-To run these, first type `make ssh` on your Windows machine to enter the remote server. K3s has standard `kubectl` built-in!
+## 1. Prerequisites & Secrets (AWS SSM Parameter Store)
 
-### Checking if Apps are Running
-* **See all running apps:** `kubectl get pods`
-* **See everything in the cluster:** `kubectl get all`
-* **Check if your domain is mapped:** `kubectl get ingress`
-
-### Viewing Logs (Debugging)
-* **Stream live logs for the NestJS API:**
-  `kubectl logs -f -l app=errandy-api`
-* **Stream live logs for the BullMQ Worker:**
-  `kubectl logs -f -l app=errandy-worker`
-* **Stream live logs for Redis:**
-  `kubectl logs -f -l app=redis`
-
-### Restarting Services
-If you ever need to forcefully restart Errandy without rebuilding the image:
-* `kubectl rollout restart deployment errandy-api errandy-worker`
-
----
-
-## ☁️ 3. Terraform Commands (Run on Windows)
-You rarely need to run these manually because `make start` and `make stop` handle them, but they are useful for debugging.
+Secrets for this repo are stored in AWS SSM Parameter Store under `/errandy/errandy_backend` (`eu-north-1`).
 
 | Command | Description |
 | :--- | :--- |
-| `cd infrastructure/terraform` | Move into the Terraform directory first! |
-| `terraform output k3s_vm_public_ip` | Prints the exact public IP address of your current Azure VM. |
-| `terraform state list` | Lists all the Azure resources Terraform is currently tracking. |
+| `make list-secrets` | Lists secret files stored in SSM under `/errandy/errandy_backend`. |
+| `make pull-secrets` | Pulls `.env`, Firebase service-account JSON, and `infrastructure/terraform/terraform.tfvars` from SSM. |
+| `make push-secrets` | Uploads local gitignored secret files back to SSM. |
+
+---
+
+## 2. Makefile Automation (Run from `errandy_backend/`)
+
+| Command | Description |
+| :--- | :--- |
+| `make start` | **Provision or Start:** Creates the EC2 instance in `eu-north-1` on first run (or starts it if stopped), waits for SSH/K3s, and deploys the stack if not yet deployed. |
+| `make deploy-stack` | **Deploy/Update:** Syncs `.env` and Firebase JSON as K8s secrets, builds `errandy/app:latest` (if missing), applies `infrastructure/k8s/base`, and rolls out `errandy-api` & `errandy-worker`. |
+| `make build-image` | **Force Rebuild:** Packages `DEPLOY_REF` (default `origin/main`; override with `DEPLOY_REF=HEAD`), builds the Docker image on the EC2 node, and imports it into K3s. |
+| `make seed-db` | **Database Seed:** Runs `node dist/prisma/seed.js` inside `errandy-api` against MongoDB Atlas. |
+| `make stop` | **Stop Compute:** Stops the EC2 instance (`$0/hr` compute, EBS disk preserved). Normally handled automatically by `cloud-wake-plane` after idle timeout. |
+| `make status` | Shows EC2 instance state, public IP, and running K3s pods. |
+| `make snapshot-ebs` | Takes an EBS snapshot of the root disk (keeps the newest 3). |
+| `make ssh` | Connects to the running EC2 node via SSH. |
+| `make logs-api` | Streams live logs for `errandy-api`. |
+| `make logs-worker` | Streams live logs for `errandy-worker`. |
+| `make logs-redis` | Streams live logs for `redis`. |
+| `make destroy-all` | Permanently destroys the EC2 instance, VPC, and EBS volume (`terraform destroy`). |
+
+---
+
+## 3. Cloudflare Tunnel + `cloud-wake-plane` Integration
+
+1. After `make start`, copy the `instance_id` output from `infrastructure/terraform`:
+   ```powershell
+   terraform -chdir=infrastructure/terraform output -raw instance_id
+   ```
+2. Install `cloudflared` on the EC2 instance (`make ssh`) and route `api.errandy.name.ng` to `http://localhost:80` (Traefik ingress).
+3. Register `errandy` in `cloud-wake-plane/config/projects.json` with `hosts: ["api.errandy.name.ng"]`, `awsRegion: "eu-north-1"`, `idleTimeoutMinutes: 30`, and `enabled: true` (no `preStopSsmCommand` needed because MongoDB is hosted externally on MongoDB Atlas).
+4. Add `api.errandy.name.ng/*` to `routes` and `HOST_MAP_JSON` in `cloud-wake-plane/packages/cloudflare-worker/wrangler.toml` and deploy the worker (`pnpm worker:deploy`).
+
+---
+
+## 4. Kubernetes Commands (Inside the EC2 Node)
+
+After running `make ssh`:
+
+- `kubectl get pods -o wide` — Check pod status
+- `kubectl get ingress` — Confirm `api.errandy.name.ng` is mapped to `errandy-api:8080`
+- `kubectl rollout restart deployment errandy-api errandy-worker` — Restart services without rebuilding

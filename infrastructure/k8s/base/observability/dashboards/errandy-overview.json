@@ -1,0 +1,409 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Live Multi-Pod Logs",
+      "tooltip": "Open searchable log explorer across all pods",
+      "type": "link",
+      "url": "/d/errandy-logs/errandy-multi-pod-logs"
+    },
+    {
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Explore Traces (Tempo)",
+      "tooltip": "Inspect OpenTelemetry distributed traces",
+      "type": "link",
+      "url": "/explore?left=%7B%22datasource%22:%22tempo%22%7D"
+    }
+  ],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 100,
+      "title": "Golden Signals & Availability",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Whether Prometheus can currently scrape errandy-api:8080/metrics.",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "red", "text": "DOWN" }, "1": { "color": "green", "text": "UP" } }, "type": "value" }
+          ],
+          "noValue": "DOWN",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "id": 1,
+      "options": { "colorMode": "background", "graphMode": "none", "justifyMode": "center", "reduceOptions": { "calcs": ["lastNotNull"] }, "textMode": "value" },
+      "targets": [{ "expr": "up{job=\"errandy-backend\"}", "refId": "A" }],
+      "title": "API Status",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Percentage of HTTP/GraphQL responses returning 5xx server errors (last 5m).",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "noValue": "0%",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 5 }] },
+          "unit": "percent"
+        }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+      "id": 2,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "expr": "100 * (sum(rate(errandy_http_requests_total{status_code=~\"5..\", route=~\"$route\", method=~\"$method\"}[5m])) or vector(0)) / clamp_min(sum(rate(errandy_http_requests_total{route=~\"$route\", method=~\"$method\"}[5m])), 0.000001)",
+          "refId": "A"
+        }
+      ],
+      "title": "5xx Error Rate (5m)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Incoming HTTP/GraphQL request rate (excluding /health and /metrics).",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "noValue": "0",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] },
+          "unit": "reqps"
+        }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+      "id": 3,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [{ "expr": "sum(rate(errandy_http_requests_total{route=~\"$route\", method=~\"$method\"}[5m])) or vector(0)", "refId": "A" }],
+      "title": "Request Rate (5m)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "95th percentile HTTP/GraphQL response latency (last 5m).",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 3,
+          "noValue": "No traffic",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 0.5 }, { "color": "red", "value": 2 }] },
+          "unit": "s"
+        }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+      "id": 4,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(errandy_http_request_duration_seconds_bucket{route=~\"$route\", method=~\"$method\"}[5m])))", "refId": "A" }],
+      "title": "p95 Latency (5m)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Resident memory (RSS) used by errandy-api process.",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 681574400 }, { "color": "red", "value": 891289600 }] },
+          "unit": "bytes"
+        }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+      "id": 5,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [{ "expr": "errandy_process_resident_memory_bytes{job=\"errandy-backend\"}", "refId": "A" }],
+      "title": "API Memory (RSS)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Node.js p99 event loop lag. Spikes indicate CPU-blocking work.",
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 3,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 0.05 }, { "color": "red", "value": 0.2 }] },
+          "unit": "s"
+        }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "id": 6,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [{ "expr": "errandy_nodejs_eventloop_lag_p99_seconds{job=\"errandy-backend\"}", "refId": "A" }],
+      "title": "Event Loop Lag (p99)",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+      "id": 101,
+      "title": "Traffic, Errors & Latency (RED)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Requests per second grouped by HTTP status class.",
+      "fieldConfig": {
+        "defaults": { "unit": "reqps", "custom": { "fillOpacity": 15, "lineWidth": 2 } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "2xx" }, "properties": [{ "id": "color", "value": { "fixedColor": "green", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "3xx" }, "properties": [{ "id": "color", "value": { "fixedColor": "blue", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "4xx" }, "properties": [{ "id": "color", "value": { "fixedColor": "orange", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "5xx" }, "properties": [{ "id": "color", "value": { "fixedColor": "red", "mode": "fixed" } }] }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "id": 7,
+      "options": { "legend": { "calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "sum(rate(errandy_http_requests_total{status_code=~\"2..\", route=~\"$route\", method=~\"$method\"}[1m]))", "legendFormat": "2xx", "refId": "A" },
+        { "expr": "sum(rate(errandy_http_requests_total{status_code=~\"3..\", route=~\"$route\", method=~\"$method\"}[1m]))", "legendFormat": "3xx", "refId": "B" },
+        { "expr": "sum(rate(errandy_http_requests_total{status_code=~\"4..\", route=~\"$route\", method=~\"$method\"}[1m]))", "legendFormat": "4xx", "refId": "C" },
+        { "expr": "sum(rate(errandy_http_requests_total{status_code=~\"5..\", route=~\"$route\", method=~\"$method\"}[1m]))", "legendFormat": "5xx", "refId": "D" }
+      ],
+      "title": "HTTP Requests by Status Class",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Response time percentiles across selected routes.",
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "fillOpacity": 10, "lineWidth": 2 } } },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "id": 8,
+      "options": { "legend": { "calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(errandy_http_request_duration_seconds_bucket{route=~\"$route\", method=~\"$method\"}[5m])))", "legendFormat": "p50", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(errandy_http_request_duration_seconds_bucket{route=~\"$route\", method=~\"$method\"}[5m])))", "legendFormat": "p95", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(errandy_http_request_duration_seconds_bucket{route=~\"$route\", method=~\"$method\"}[5m])))", "legendFormat": "p99", "refId": "C" }
+      ],
+      "title": "API Latency Percentiles (p50 / p95 / p99)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Requests per second broken down by route.",
+      "fieldConfig": { "defaults": { "unit": "reqps", "custom": { "lineWidth": 2 } } },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 14 },
+      "id": 9,
+      "options": { "legend": { "calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "topk(10, sum by (route, method) (rate(errandy_http_requests_total{route=~\"$route\", method=~\"$method\"}[5m])))", "legendFormat": "{{method}} {{route}}", "refId": "A" }
+      ],
+      "title": "Top 10 Routes by Traffic",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Client (4xx) and server (5xx) error rate broken down by route.",
+      "fieldConfig": { "defaults": { "unit": "reqps", "custom": { "lineWidth": 2 } } },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 14 },
+      "id": 10,
+      "options": { "legend": { "calcs": ["mean", "max"], "displayMode": "table", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "topk(10, sum by (route, status_code) (rate(errandy_http_requests_total{status_code=~\"[45]..\", route=~\"$route\", method=~\"$method\"}[5m])))", "legendFormat": "{{status_code}} {{route}}", "refId": "A" }
+      ],
+      "title": "4xx / 5xx Errors by Route",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 21 },
+      "id": 102,
+      "title": "Node.js Runtime & Saturation",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Total CPU utilization of errandy-api (user + system).",
+      "fieldConfig": { "defaults": { "unit": "percent", "custom": { "fillOpacity": 15, "lineWidth": 2 } } },
+      "gridPos": { "h": 7, "w": 6, "x": 0, "y": 22 },
+      "id": 11,
+      "targets": [
+        { "expr": "100 * rate(errandy_process_cpu_seconds_total{job=\"errandy-backend\"}[1m])", "legendFormat": "Total CPU %", "refId": "A" },
+        { "expr": "100 * rate(errandy_process_cpu_user_seconds_total{job=\"errandy-backend\"}[1m])", "legendFormat": "User CPU %", "refId": "B" },
+        { "expr": "100 * rate(errandy_process_cpu_system_seconds_total{job=\"errandy-backend\"}[1m])", "legendFormat": "System CPU %", "refId": "C" }
+      ],
+      "title": "API CPU Usage",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Resident memory vs V8 heap usage to spot memory leaks.",
+      "fieldConfig": { "defaults": { "unit": "bytes", "custom": { "fillOpacity": 10, "lineWidth": 2 } } },
+      "gridPos": { "h": 7, "w": 6, "x": 6, "y": 22 },
+      "id": 12,
+      "targets": [
+        { "expr": "errandy_process_resident_memory_bytes{job=\"errandy-backend\"}", "legendFormat": "RSS", "refId": "A" },
+        { "expr": "errandy_nodejs_heap_size_total_bytes{job=\"errandy-backend\"}", "legendFormat": "Heap Total", "refId": "B" },
+        { "expr": "errandy_nodejs_heap_size_used_bytes{job=\"errandy-backend\"}", "legendFormat": "Heap Used", "refId": "C" }
+      ],
+      "title": "Memory (RSS / Heap)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Node.js event loop delay percentiles.",
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "lineWidth": 2 } } },
+      "gridPos": { "h": 7, "w": 6, "x": 12, "y": 22 },
+      "id": 13,
+      "targets": [
+        { "expr": "errandy_nodejs_eventloop_lag_p50_seconds{job=\"errandy-backend\"}", "legendFormat": "p50", "refId": "A" },
+        { "expr": "errandy_nodejs_eventloop_lag_p90_seconds{job=\"errandy-backend\"}", "legendFormat": "p90", "refId": "B" },
+        { "expr": "errandy_nodejs_eventloop_lag_p99_seconds{job=\"errandy-backend\"}", "legendFormat": "p99", "refId": "C" }
+      ],
+      "title": "Event Loop Lag",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Active libuv handles and open file descriptors.",
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "lineWidth": 2 } } },
+      "gridPos": { "h": 7, "w": 6, "x": 18, "y": 22 },
+      "id": 14,
+      "targets": [
+        { "expr": "errandy_nodejs_active_handles_total{job=\"errandy-backend\"}", "legendFormat": "Active Handles", "refId": "A" },
+        { "expr": "errandy_process_open_fds{job=\"errandy-backend\"}", "legendFormat": "Open FDs", "refId": "B" }
+      ],
+      "title": "Handles & Open FDs",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 29 },
+      "id": 103,
+      "title": "Live Multi-Pod Logs & Errors (Loki)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "loki", "uid": "loki" },
+      "description": "Count of log lines matching error/exception/fatal across all Errandy pods per minute.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "drawStyle": "bars", "fillOpacity": 70 },
+          "color": { "fixedColor": "red", "mode": "fixed" }
+        }
+      },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 30 },
+      "id": 15,
+      "targets": [
+        {
+          "expr": "sum by (app) (count_over_time({app=~\"errandy-.*\"} |~ \"(?i)(error|exception|fatal|unhandled|econnrefused)\" [1m]))",
+          "legendFormat": "{{app}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Error Log Rate (by App)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "loki", "uid": "loki" },
+      "description": "Recent error/warning log lines aggregated from every errandy-api and errandy-worker pod.",
+      "gridPos": { "h": 8, "w": 16, "x": 8, "y": 30 },
+      "id": 16,
+      "options": {
+        "dedupStrategy": "none",
+        "enableLogDetails": true,
+        "prettifyLogMessage": false,
+        "showCommonLabels": false,
+        "showLabels": true,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true
+      },
+      "targets": [
+        {
+          "expr": "{app=~\"errandy-.*\"} |~ \"(?i)(error|warn|exception|fatal|fail|unhandled)\"",
+          "refId": "A"
+        }
+      ],
+      "title": "Recent Errors & Warnings (All Pods)",
+      "type": "logs"
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 38 },
+      "id": 104,
+      "title": "Observability Pipeline Health",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "red", "text": "DOWN" }, "1": { "color": "green", "text": "UP" } }, "type": "value" }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      },
+      "gridPos": { "h": 4, "w": 24, "x": 0, "y": 39 },
+      "id": 17,
+      "options": { "colorMode": "background", "graphMode": "none", "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"] }, "textMode": "value_and_name" },
+      "targets": [{ "expr": "up", "legendFormat": "{{job}}", "refId": "A" }],
+      "title": "Scrape Targets",
+      "type": "stat"
+    }
+  ],
+  "refresh": "15s",
+  "schemaVersion": 39,
+  "tags": ["errandy", "sre", "overview"],
+  "templating": {
+    "list": [
+      {
+        "current": { "selected": true, "text": ["All"], "value": ["$__all"] },
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "name": "route",
+        "label": "Route",
+        "query": "label_values(errandy_http_requests_total, route)",
+        "refresh": 2,
+        "type": "query"
+      },
+      {
+        "current": { "selected": true, "text": ["All"], "value": ["$__all"] },
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "name": "method",
+        "label": "Method",
+        "query": "label_values(errandy_http_requests_total, method)",
+        "refresh": 2,
+        "type": "query"
+      }
+    ]
+  },
+  "time": { "from": "now-1h", "to": "now" },
+  "title": "Errandy Backend — Overview & SRE",
+  "uid": "errandy-overview"
+}

@@ -1,9 +1,35 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prometheus-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tempo-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: prometheus
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: prometheus
@@ -12,6 +38,10 @@ spec:
       labels:
         app: prometheus
     spec:
+      securityContext:
+        fsGroup: 65534
+        runAsUser: 65534
+        runAsGroup: 65534
       containers:
       - name: prometheus
         image: prom/prometheus:v2.54.1
@@ -19,13 +49,27 @@ spec:
         - containerPort: 9090
         args:
         - "--config.file=/etc/prometheus/prometheus.yml"
+        - "--storage.tsdb.path=/prometheus"
+        - "--storage.tsdb.retention.time=7d"
         volumeMounts:
         - name: config-volume
           mountPath: /etc/prometheus
+        - name: data-volume
+          mountPath: /prometheus
+        resources:
+          requests:
+            cpu: "50m"
+            memory: "128Mi"
+          limits:
+            cpu: "300m"
+            memory: "384Mi"
       volumes:
       - name: config-volume
         configMap:
           name: prometheus-config
+      - name: data-volume
+        persistentVolumeClaim:
+          claimName: prometheus-data
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -35,11 +79,21 @@ data:
   prometheus.yml: |
     global:
       scrape_interval: 15s
+      evaluation_interval: 15s
     scrape_configs:
       - job_name: 'errandy-backend'
         metrics_path: '/metrics'
         static_configs:
           - targets: ['errandy-api:8080']
+      - job_name: 'prometheus'
+        static_configs:
+          - targets: ['localhost:9090']
+      - job_name: 'loki'
+        static_configs:
+          - targets: ['loki:3100']
+      - job_name: 'tempo'
+        static_configs:
+          - targets: ['tempo:3200']
 ---
 apiVersion: v1
 kind: Service
@@ -57,6 +111,8 @@ metadata:
   name: tempo
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: tempo
@@ -65,6 +121,10 @@ spec:
       labels:
         app: tempo
     spec:
+      securityContext:
+        fsGroup: 10001
+        runAsUser: 10001
+        runAsGroup: 10001
       containers:
       - name: tempo
         image: grafana/tempo:2.6.1
@@ -78,10 +138,22 @@ spec:
         - name: tempo-config
           mountPath: /etc/tempo.yaml
           subPath: tempo.yaml
+        - name: tempo-data
+          mountPath: /var/tempo
+        resources:
+          requests:
+            cpu: "50m"
+            memory: "128Mi"
+          limits:
+            cpu: "300m"
+            memory: "384Mi"
       volumes:
       - name: tempo-config
         configMap:
           name: tempo-config
+      - name: tempo-data
+        persistentVolumeClaim:
+          claimName: tempo-data
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -105,15 +177,15 @@ data:
       compaction:
         compaction_window: 1h
         max_block_bytes: 100_000_000
-        block_retention: 1h
+        block_retention: 168h
         compacted_block_retention: 10m
     storage:
       trace:
         backend: local
         local:
-          path: /tmp/tempo/blocks
+          path: /var/tempo/blocks
         wal:
-          path: /tmp/tempo/wal
+          path: /var/tempo/wal
 ---
 apiVersion: v1
 kind: Service
@@ -139,18 +211,297 @@ data:
     apiVersion: 1
     datasources:
       - name: Prometheus
+        uid: prometheus
         type: prometheus
         access: proxy
         url: http://prometheus:9090
         isDefault: true
         editable: false
+        jsonData:
+          timeInterval: 15s
+          httpMethod: POST
       - name: Tempo
-        type: tempo
         uid: tempo
+        type: tempo
         access: proxy
         url: http://tempo:3200
         isDefault: false
         editable: false
+        jsonData:
+          tracesToMetrics:
+            datasourceUid: prometheus
+          tracesToLogsV2:
+            datasourceUid: loki
+            spanStartTimeShift: '-5m'
+            spanEndTimeShift: '5m'
+            filterByTraceID: true
+            filterBySpanID: false
+          serviceMap:
+            datasourceUid: prometheus
+      - name: Loki
+        uid: loki
+        type: loki
+        access: proxy
+        url: http://loki:3100
+        isDefault: false
+        editable: false
+        jsonData:
+          maxLines: 1000
+          derivedFields:
+            - datasourceUid: tempo
+              matcherRegex: '"?trace_?[iI]d"?[:=]\s*"?([0-9a-fA-F]{16,32})"?'
+              name: TraceID
+              url: '${__value.raw}'
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-providers
+data:
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: errandy
+        orgId: 1
+        folder: Errandy
+        type: file
+        disableDeletion: false
+        editable: true
+        updateIntervalSeconds: 30
+        options:
+          path: /var/lib/grafana/dashboards
+          foldersFromFilesStructure: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-alerting
+data:
+  errandy-alerts.yaml: |
+    apiVersion: 1
+    groups:
+      - orgId: 1
+        name: errandy-sre-alerts
+        folder: Errandy
+        interval: 1m
+        rules:
+          - uid: errandy-api-down
+            title: Errandy API Down
+            condition: C
+            for: 1m
+            noDataState: Alerting
+            execErrState: Alerting
+            annotations:
+              summary: "Errandy API is down (Prometheus cannot scrape errandy-api:8080/metrics)"
+              description: "Check pod status with 'kubectl get pods' and inspect logs in Errandy — Multi-Pod Logs."
+            labels:
+              severity: critical
+              service: errandy-api
+            data:
+              - refId: A
+                relativeTimeRange: { from: 300, to: 0 }
+                datasourceUid: prometheus
+                model:
+                  expr: up{job="errandy-backend"}
+                  refId: A
+              - refId: B
+                relativeTimeRange: { from: 300, to: 0 }
+                datasourceUid: __expr__
+                model:
+                  type: reduce
+                  expression: A
+                  reducer: last
+                  refId: B
+              - refId: C
+                relativeTimeRange: { from: 300, to: 0 }
+                datasourceUid: __expr__
+                model:
+                  type: threshold
+                  expression: B
+                  conditions:
+                    - evaluator: { params: [1], type: lt }
+                  refId: C
+          - uid: errandy-high-5xx
+            title: High 5xx Error Rate (>5%)
+            condition: C
+            for: 2m
+            noDataState: OK
+            execErrState: Error
+            annotations:
+              summary: "Errandy API 5xx server error rate exceeded 5%"
+              description: "Open Errandy Backend — Overview & SRE and Multi-Pod Logs to isolate the failing route."
+            labels:
+              severity: critical
+              service: errandy-api
+            data:
+              - refId: A
+                relativeTimeRange: { from: 600, to: 0 }
+                datasourceUid: prometheus
+                model:
+                  expr: 100 * (sum(rate(errandy_http_requests_total{status_code=~"5.."}[5m])) or vector(0)) / clamp_min(sum(rate(errandy_http_requests_total[5m])), 0.000001)
+                  refId: A
+              - refId: B
+                relativeTimeRange: { from: 600, to: 0 }
+                datasourceUid: __expr__
+                model:
+                  type: reduce
+                  expression: A
+                  reducer: last
+                  refId: B
+              - refId: C
+                relativeTimeRange: { from: 600, to: 0 }
+                datasourceUid: __expr__
+                model:
+                  type: threshold
+                  expression: B
+                  conditions:
+                    - evaluator: { params: [5], type: gt }
+                  refId: C
+          - uid: errandy-high-latency
+            title: High p95 Latency (>2s)
+            condition: C
+            for: 5m
+            noDataState: OK
+            execErrState: Error
+            annotations:
+              summary: "Errandy API p95 latency exceeded 2 seconds"
+              description: "Check slow routes and distributed traces in Tempo."
+            labels:
+              severity: warning
+              service: errandy-api
+            data:
+              - refId: A
+                relativeTimeRange: { from: 600, to: 0 }
+                datasourceUid: prometheus
+                model:
+                  expr: histogram_quantile(0.95, sum by (le) (rate(errandy_http_request_duration_seconds_bucket[5m])))
+                  refId: A
+              - refId: B
+                relativeTimeRange: { from: 600, to: 0 }
+                datasourceUid: __expr__
+                model:
+                  type: reduce
+                  expression: A
+                  reducer: last
+                  refId: B
+              - refId: C
+                relativeTimeRange: { from: 600, to: 0 }
+                datasourceUid: __expr__
+                model:
+                  type: threshold
+                  expression: B
+                  conditions:
+                    - evaluator: { params: [2], type: gt }
+                  refId: C
+          - uid: errandy-high-memory
+            title: High API Memory (>850 MiB RSS)
+            condition: C
+            for: 5m
+            noDataState: OK
+            execErrState: Error
+            annotations:
+              summary: "errandy-api resident memory is above 850 MiB"
+              description: "Pod is approaching potential OOM pressure. Inspect Memory (RSS / Heap) panel."
+            labels:
+              severity: warning
+              service: errandy-api
+            data:
+              - refId: A
+                relativeTimeRange: { from: 600, to: 0 }
+                datasourceUid: prometheus
+                model:
+                  expr: errandy_process_resident_memory_bytes{job="errandy-backend"}
+                  refId: A
+              - refId: B
+                relativeTimeRange: { from: 600, to: 0 }
+                datasourceUid: __expr__
+                model:
+                  type: reduce
+                  expression: A
+                  reducer: last
+                  refId: B
+              - refId: C
+                relativeTimeRange: { from: 600, to: 0 }
+                datasourceUid: __expr__
+                model:
+                  type: threshold
+                  expression: B
+                  conditions:
+                    - evaluator: { params: [891289600], type: gt }
+                  refId: C
+          - uid: errandy-high-eventloop-lag
+            title: High Event Loop Lag (>250ms p99)
+            condition: C
+            for: 2m
+            noDataState: OK
+            execErrState: Error
+            annotations:
+              summary: "errandy-api Node.js p99 event loop lag exceeded 250ms"
+              description: "Synchronous blocking work is stalling requests."
+            labels:
+              severity: warning
+              service: errandy-api
+            data:
+              - refId: A
+                relativeTimeRange: { from: 300, to: 0 }
+                datasourceUid: prometheus
+                model:
+                  expr: errandy_nodejs_eventloop_lag_p99_seconds{job="errandy-backend"}
+                  refId: A
+              - refId: B
+                relativeTimeRange: { from: 300, to: 0 }
+                datasourceUid: __expr__
+                model:
+                  type: reduce
+                  expression: A
+                  reducer: last
+                  refId: B
+              - refId: C
+                relativeTimeRange: { from: 300, to: 0 }
+                datasourceUid: __expr__
+                model:
+                  type: threshold
+                  expression: B
+                  conditions:
+                    - evaluator: { params: [0.25], type: gt }
+                  refId: C
+          - uid: errandy-error-log-spike
+            title: Error Log Spike (>10/min)
+            condition: C
+            for: 2m
+            noDataState: OK
+            execErrState: Error
+            annotations:
+              summary: "More than 10 error/exception log lines per minute across Errandy pods"
+              description: "Open Errandy — Multi-Pod Logs to search the failing pods."
+            labels:
+              severity: warning
+              service: errandy
+            data:
+              - refId: A
+                relativeTimeRange: { from: 300, to: 0 }
+                datasourceUid: loki
+                model:
+                  expr: sum(count_over_time({app=~"errandy-.*"} |~ "(?i)(error|exception|fatal|unhandled)" [1m]))
+                  queryType: instant
+                  refId: A
+              - refId: B
+                relativeTimeRange: { from: 300, to: 0 }
+                datasourceUid: __expr__
+                model:
+                  type: reduce
+                  expression: A
+                  reducer: last
+                  refId: B
+              - refId: C
+                relativeTimeRange: { from: 300, to: 0 }
+                datasourceUid: __expr__
+                model:
+                  type: threshold
+                  expression: B
+                  conditions:
+                    - evaluator: { params: [10], type: gt }
+                  refId: C
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -172,17 +523,55 @@ spec:
         ports:
         - containerPort: 3000
         env:
-        - name: GF_AUTH_ANONYMOUS_ENABLED
+        - name: GF_USERS_ALLOW_SIGN_UP
+          value: "false"
+        - name: GF_SECURITY_DISABLE_GRAVATAR
           value: "true"
-        - name: GF_AUTH_ANONYMOUS_ORG_ROLE
-          value: "Admin"
+        - name: GF_SERVER_ROOT_URL
+          value: "https://metrics.errandy.name.ng"
+        - name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH
+          value: "/var/lib/grafana/dashboards/errandy-overview.json"
+        - name: GF_AUTH_ANONYMOUS_ENABLED
+          value: "false"
+        - name: GF_SECURITY_ADMIN_USER
+          valueFrom:
+            secretKeyRef:
+              name: errandy-secrets
+              key: GF_SECURITY_ADMIN_USER
+        - name: GF_SECURITY_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: errandy-secrets
+              key: GF_SECURITY_ADMIN_PASSWORD
         volumeMounts:
         - name: grafana-datasources
           mountPath: /etc/grafana/provisioning/datasources
+        - name: grafana-dashboard-providers
+          mountPath: /etc/grafana/provisioning/dashboards
+        - name: grafana-dashboards
+          mountPath: /var/lib/grafana/dashboards
+        - name: grafana-alerting
+          mountPath: /etc/grafana/provisioning/alerting
+        resources:
+          requests:
+            cpu: "50m"
+            memory: "128Mi"
+          limits:
+            cpu: "300m"
+            memory: "384Mi"
       volumes:
       - name: grafana-datasources
         configMap:
           name: grafana-datasources
+      - name: grafana-dashboard-providers
+        configMap:
+          name: grafana-dashboard-providers
+      - name: grafana-dashboards
+        configMap:
+          name: grafana-dashboards
+      - name: grafana-alerting
+        configMap:
+          name: grafana-alerting
 ---
 apiVersion: v1
 kind: Service
